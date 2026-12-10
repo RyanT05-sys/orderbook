@@ -52,8 +52,6 @@ python3 benchmarks/orderbook_throughput.py --orders 10000 --runs 2 --seed 7
 
 #### Results
 
-Five trials with the default settings on macOS arm64, using CPython 3.14.8 and the matching engine at `82079e2`.
-
 | Run | Elapsed | Orders/sec |
 | --- | ---: | ---: |
 | 1 | 1.282 s | 780,036 |

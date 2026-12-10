@@ -111,9 +111,51 @@ class OrderBook:
             if len(price_queue) == 0: # check if price_queue for this price is empty
                 self._queueMap.pop((order.price, order.side)) # since this price queue doesn't exist, we can remove it from the queue map
                 self._volumeMap.pop((order.price, order.side)) # if price_queue is empty then we remove from volume
+                self._maybe_compact_heaps()
 
             self._orderMap.pop(order.order_id) # remove from ordermap
 
+    # we check if heap is too big if so we remove and re heapify 
+    def _maybe_compact_heaps(self) -> None:
+        live_levels = len(self._volumeMap)
+        heap_entries = len(self._bestBid) + len(self._bestAsk)
+        if heap_entries <= 2 * live_levels + 64:
+            return
 
+        bids = []
+        asks = []
+        for price, side in self._volumeMap:
+            if side == BuyOrSell.BUY:
+                bids.append(-price)
+            else:
+                asks.append(price)
+
+        heapq.heapify(bids)
+        heapq.heapify(asks)
+        # Matching can still hold a reference to either heap.
+        self._bestBid[:] = bids
+        self._bestAsk[:] = asks
+
+    # empty price levels can break the dashboard or distort the depth
+    # fixed this issue by creating two methods that checks if the price still has volume, if not they are popped through the heapq library which is more efficient than removing and heapifying
+    def best_bid(self) -> float | None: 
+        while self._bestBid: 
+            if (-self._bestBid[0], BuyOrSell.BUY) in self._volumeMap: 
+                return (-self._bestBid[0])
+            else: 
+                heapq.heappop(self._bestBid)
+
+        return None
+
+    def best_ask(self) -> float | None: 
+        while self._bestAsk: 
+            if (self._bestAsk[0], BuyOrSell.SELL) in self._volumeMap:
+                return self._bestAsk[0]
+            else: 
+                heapq.heappop(self._bestAsk)
+
+        return None
+
+    # returns the volume at a specific price point based on if it's bid or ask
     def VolumeAtPrice(self, price: float, BuyingOrSelling: BuyOrSell):
         return self._volumeMap[(price, BuyingOrSelling)]

@@ -1,4 +1,4 @@
-from gc import disable
+from math import isfinite
 
 import plotly.graph_objects as go
 import Simulation # won't trigger the entire file since we have the if __name__ == "__main__": block at the end
@@ -9,13 +9,15 @@ from Simulation import simulate
 from threading import Thread, Event
 from BuyOrSellEnum import BuyOrSell
 
-# make the orderbook and create the thread but don't start it
+# manual orders and the simulation share this book
 ob = OrderBook()
-stop_event = Event() # initially false
-resume_event = Event() # initially false
-thread = Thread(target=simulate, args=(ob,stop_event,resume_event)) # create it in a thread so we don't interfere with the dash thread
+stop_event = Event()
+resume_event = Event()
+thread: Thread | None = None
 
 app = Dash()
+
+manual_input_style = {'width':'100%', 'height':'34px'}
 
 app.layout = [
     html.Div(
@@ -38,14 +40,13 @@ app.layout = [
                                         },
                                     )
                                 ],
-                                style={'height':'100%', 'margin-left':'5px', 'margin-right':'5px'}
+                                style={'flex':1, 'minHeight':0, 'overflowY':'auto', 'margin':'0 5px'}
                             )
                         ],
                         style={
                             'textAlign':'center',
                             'border':'2px solid black',
                             'borderRadius':'5px',
-                            'height':'100%',
                             'display':'flex',
                             'flexDirection':'column',
                     }),
@@ -54,15 +55,16 @@ app.layout = [
                             html.Div('Cumulative Depth', style={'margin-top':'5px'}),
                             html.Div(children='', style={'margin-y':'5px'}, id='mid-price'),
                             dcc.Interval(id='interval-tick', interval=200, n_intervals=0), # refresh interval is the same speed as the simulation speed
-                            dcc.Graph(id='depth-chart', style={'height':'90%'}),
+                            dcc.Graph(id='depth-chart', responsive=True, style={'flex':1, 'minHeight':0}),
                         ],
                         style={
                             'textAlign':'center',
                             'border':'2px solid black',
                             'borderRadius':'5px',
-                            'height':'100%',
+                            'display':'flex',
+                            'flexDirection':'column',
                     }),
-                    html.Div( # right hand side, will include the transactions and start and stop
+                    html.Div(
                         children=[
                             html.Div(
                                 children=[
@@ -73,17 +75,77 @@ app.layout = [
                                         'margin-bottom':'5px'
                                     }),
                                     dcc.Textarea(id='transactions',
-                                        style={'margin-left':'2px', 'margin-right':'2px', 'width':'95%', 'height':'95%'},
+                                        style={'width':'100%', 'flex':1, 'minHeight':0, 'boxSizing':'border-box', 'resize':'none'},
                                         value="",
-                                        disabled=True
+                                        readOnly=True
                                     )
                                 ],
                                 style={
                                     'textAlign':'center',
                                     'border':'2px solid black',
                                     'borderRadius':'5px',
-                                    'height':'86%',
+                                    'display':'flex',
+                                    'flexDirection':'column',
+                                    'padding':'0 4px 4px',
+                                    'minHeight':0,
                                 }
+                            ),
+                            html.Div(
+                                children=[
+                                    html.Div('Manual Order'),
+                                    html.Div(
+                                        children=[
+                                            html.Div([
+                                                html.Label('Price', htmlFor='manual-price'),
+                                                dcc.Input(
+                                                    id='manual-price',
+                                                    type='text',
+                                                    value='',
+                                                    placeholder='price',
+                                                    style=manual_input_style,
+                                                ),
+                                            ]),
+                                            html.Div([
+                                                html.Label('Quantity', htmlFor='manual-quantity'),
+                                                dcc.Input(
+                                                    id='manual-quantity',
+                                                    type='text',
+                                                    value='',
+                                                    placeholder='quantity',
+                                                    style=manual_input_style,
+                                                ),
+                                            ]),
+                                        ],
+                                        style={
+                                            'display':'grid',
+                                            'gridTemplateColumns':'repeat(2, minmax(0, 1fr))',
+                                            'gap':'4px',
+                                        },
+                                    ),
+                                    dcc.Store(id='manual-side'),
+                                    html.Div(
+                                        children=[
+                                            html.Button('Bid', id='manual-bid', type='button', className='dash-button', n_clicks=0, **{'aria-pressed':'false'}),
+                                            html.Button('Ask', id='manual-ask', type='button', className='dash-button', n_clicks=0, **{'aria-pressed':'false'}),
+                                        ],
+                                        role='group',
+                                        **{'aria-label':'Order side'},
+                                        style={'display':'grid', 'gridTemplateColumns':'1fr 1fr', 'gap':'4px'},
+                                    ),
+                                    html.Button('Add Order', id='manual-add', type='button', className='dash-button', n_clicks=0),
+                                    html.Div(id='manual-order-status', role='status'),
+                                ],
+                                style={
+                                    'textAlign':'center',
+                                    'border':'2px solid black',
+                                    'borderRadius':'5px',
+                                    'display':'flex',
+                                    'flexDirection':'column',
+                                    'gap':'6px',
+                                    'padding':'8px 6px',
+                                    'overflowWrap':'anywhere',
+                                    'overflowY':'auto',
+                                },
                             ),
                             html.Div( # simulation start, stop, speed, aggression, etc.
                                 children=[
@@ -116,71 +178,129 @@ app.layout = [
                                     'textAlign':'center',
                                     'border':'2px solid black',
                                     'borderRadius':'5px',
-                                    'height':'13%',
-                                    'margin-top':'5px'
+                                    'paddingBottom':'5px',
+                                    'overflowY':'auto',
                                 }
                             ),
                         ],
                         style={
-                            'height':'100%'
+                            'minWidth':0,
+                            'display':'grid',
+                            'gridTemplateRows':'minmax(0, 2fr) repeat(2, minmax(0, 1fr))',
+                            'gap':'5px',
                         }
                     ),
                 ],
                 style={
                     'display':'grid',
-                    'grid-template-columns':'1fr 3fr 1fr',
+                    'gridTemplateColumns':'1fr 3fr 1fr',
+                    'gridTemplateRows':'minmax(0, 1fr)',
                     'gap':'5px',
-                    'height':'100%'
                 }
             )
         ],
         style={
-            'height':'89vh'
+            'height':'calc(100dvh - 16px)', # leave room for the page's top and bottom margins
+            'display':'grid',
+            'gridTemplateRows':'auto minmax(0, 1fr)',
         }
     )
 ]
 
 @callback(
     Output('start-button', 'children'),
-    Output('start-button', 'n_clicks'),
-    Output('transactions', 'value', allow_duplicate=True),
     Input('start-button', 'n_clicks'),
     Input('stop-button', 'n_clicks'),
-    State('transactions', 'value'),
-    prevent_initial_call = True
+    prevent_initial_call=True,
 )
-def run_simulation(start_clicks: int, stop_clicks: int,  transaction_str: str):
-    global ob, thread # globalize these variables cause we're reinstantiating them
+def run_simulation(_start_clicks: int, _stop_clicks: int):
+    global thread, stop_event, resume_event
 
-    if ctx.triggered_id == "start-button":
-        if start_clicks > 1:
-            if start_clicks % 2 == 0: # simulation will be paused
-                resume_event.clear() # make it false so the while loop runs but it waits until we make this true meaning we resume the simulation
-                return ('Resume', start_clicks, transaction_str)
-            else: # simulation will be resumed
-                resume_event.set() # make it true -> resume the program
-                return ('Pause', start_clicks, transaction_str)
-        elif start_clicks == 1: # simulation will be started
-            # start the simulation by creating a new thread and start that every time
-            ob = OrderBook() # create a new instance of orderbook since we're restarting simulation from the start
-            thread = Thread(target=simulate, args=(ob,stop_event,resume_event)) # create a new thread with all the same stuff
-            stop_event.clear() # make this false for while loop to work
-            # have the set the flag first otherwise in the thread it will start off as false
-            resume_event.set() # resume flag is true -> code will run
-            thread.start() # start the simulation
-            return ('Pause', start_clicks, "")
-        elif start_clicks == 0: # base level
-            # this will only ever be hit once at the start of the program
-            return ('Start', start_clicks, "")
-    elif ctx.triggered_id == "stop-button": # stop the simulation
-        resume_event.set() # resume previous thread from suspended state if it had been so we can run that out
-        stop_event.set() # stop event = true -> while loop fails; simulation stops
-        return ('Start', 0, "")
+    with Simulation.book_lock:
+        if ctx.triggered_id == 'stop-button':
+            stop_event.set()
+            resume_event.set() # wake a paused worker so it can stop
+            return 'Start'
 
-    # nclicks = 0: nothing
-    # nclicks = 1: sim started
-    # nclicks = 2: sim paused
-    # nclicks = 3: sim resumed
+        if thread is None or stop_event.is_set() or not thread.is_alive():
+            stop_event = Event()
+            resume_event = Event()
+            resume_event.set()
+            thread = Thread(target=simulate, args=(ob, stop_event, resume_event), daemon=True)
+            thread.start()
+            return 'Pause'
+
+        if resume_event.is_set():
+            resume_event.clear()
+            return 'Resume'
+
+        resume_event.set()
+        return 'Pause'
+
+
+@callback(
+    Output('manual-side', 'data'),
+    Output('manual-bid', 'aria-pressed'),
+    Output('manual-ask', 'aria-pressed'),
+    Output('manual-bid', 'style'),
+    Output('manual-ask', 'style'),
+    Input('manual-bid', 'n_clicks'),
+    Input('manual-ask', 'n_clicks'),
+    prevent_initial_call=True,
+)
+def choose_manual_side(_bid_clicks: int, _ask_clicks: int):
+    selected_style = {
+        'backgroundColor':'var(--Dash-Fill-Interactive-Strong)',
+        'color':'var(--Dash-Fill-Inverse-Strong)',
+    }
+    if ctx.triggered_id == 'manual-bid':
+        return 'bid', 'true', 'false', selected_style, {}
+    return 'ask', 'false', 'true', {}, selected_style
+
+
+@callback(
+    Output('manual-order-status', 'children'),
+    Input('manual-add', 'n_clicks'),
+    State('manual-price', 'value'),
+    State('manual-quantity', 'value'),
+    State('manual-side', 'data'),
+    prevent_initial_call=True,
+)
+def add_manual_order(_clicks: int, price: str | None, quantity: str | None, side: str | None):
+    if side not in ('bid', 'ask'):
+        return 'Choose Bid or Ask.'
+
+    price_error = 'Enter a positive price with up to two decimal places.'
+    try:
+        limit_price = float(price) # type: ignore
+    except (TypeError, ValueError, OverflowError):
+        return price_error
+    if not isfinite(limit_price) or limit_price <= 0 or limit_price != round(limit_price, 2):
+        return price_error
+
+    quantity_error = 'Enter a positive whole number for quantity.'
+    try:
+        order_quantity = int(str(quantity))
+    except ValueError:
+        return quantity_error
+    if order_quantity <= 0:
+        return quantity_error
+
+    order_side = BuyOrSell.BUY if side == 'bid' else BuyOrSell.SELL
+    with Simulation.book_lock:
+        order = Simulation.submit_order(ob, order_side, limit_price, order_quantity, 'Manual')
+        if order.volume == order_quantity:
+            status = 'resting'
+        elif order.volume:
+            filled = order_quantity - order.volume
+            status = f'partially filled ({filled:,} filled, {order.volume:,} resting)'
+        else:
+            status = 'filled'
+
+        unit = 'share' if order_quantity == 1 else 'shares'
+        entry = f'Manual {side} #{order.order_id} {status}. Limit ${limit_price:,.2f} for {order_quantity:,} {unit}.'
+        Simulation.order_output_list.append(entry)
+        return entry
 
 @callback(
     Output('depth-chart', 'figure'),
@@ -190,7 +310,12 @@ def run_simulation(start_clicks: int, stop_clicks: int,  transaction_str: str):
     Input('interval-tick', 'n_intervals'),
 )
 def refresh_display(n):
-    global ob, book_mid_price
+    with Simulation.book_lock:
+        return build_display()
+
+
+def build_display():
+    global book_mid_price
 
     # book mid price
     bid_list = sorted([-item for item in ob._bestBid], reverse=True) # descending order
@@ -213,10 +338,7 @@ def refresh_display(n):
         book_mid_price = Simulation.mid_price # if they don't exist fall back to the underlying price that i make the trades around
 
     # transactions
-    length = min(40, len(Simulation.order_output_list))
-    order_output_str = ""
-    lines = reversed([Simulation.order_output_list[i] for i in range(-length, 0, 1)]) # get list of lines
-    order_output_str = "\n".join(lines) # join the lines with a new line between them
+    order_output_str = "\n".join(reversed(Simulation.order_output_list[-40:]))
 
     return (build_cumulative_depth_chart(ob), f"mid {round(book_mid_price, 2)}", order_output_str, built_depth_table(ob))
 
